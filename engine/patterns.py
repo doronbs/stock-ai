@@ -23,6 +23,22 @@ import numpy as np
 import pandas as pd
 
 
+# Measured on REAL data, blind walk 09/12/2026: 15 large US stocks × 80 trading days, daily bars,
+# every pattern judged only with bars known on that day. [hits, cases] for the pattern's own
+# direction 1 and 5 trading days later. Overall: patterns were right 47.6% (1d) / 47.9% (5d) –
+# no better than a coin – and giving them weight made the probabilities worse (Brier) in both
+# periods, so their default weight in the probability is 0. They are shown as information.
+PATTERN_STATS = {
+    "Double top": (29, 64), "Double bottom": (27, 47), "Triple top": (5, 17), "Triple bottom": (2, 12),
+    "Head & shoulders": (14, 39), "Inverse head & shoulders": (37, 58),
+    "Rising wedge breakdown": (13, 43), "Falling wedge breakout": (9, 32),
+    "Ascending triangle breakout": (2, 11), "Ascending triangle breakdown": (10, 19),
+    "Descending triangle breakdown": (13, 16), "Descending triangle breakout": (7, 18),
+    "Symmetrical triangle breakout": (24, 44), "Symmetrical triangle breakdown": (13, 19),
+    "Bull flag": (3, 8), "Bear flag": (5, 16),
+}
+
+
 # ───────────────────────── pivots (zig-zag) ─────────────────────────
 def zigzag(x: pd.DataFrame, k: float = 1.5) -> list[dict]:
     """Swing highs/lows. A pivot is confirmed only once price has reversed from it by k × ATR,
@@ -320,6 +336,11 @@ def detect(x: pd.DataFrame, window: int = 160, k: float = 1.5) -> dict:
         tgt = f" · יעד {p['target']:.2f}" if p["target"] else ""
         sl = f" · ביטול מעל/מתחת {p['stop']:.2f}" if p["stop"] else ""
         vol = " · עם נפח" if p.get("volume_confirmed") else ""
-        notes.append(f"{icon} {p['name']} ({st}) · רמת מפתח {p['level']:.2f}{tgt}{sl}{vol}")
+        hist = ""
+        if p["status"] == "confirmed" and p["name_en"] in PATTERN_STATS:
+            k_, n_ = PATTERN_STATS[p["name_en"]]
+            p["measured"] = (k_, n_)
+            hist = f" · בבדיקה על נתונים אמיתיים צדקה {k_}/{n_} ({k_ / n_ * 100:.0f}%) תוך 5 ימים"
+        notes.append(f"{icon} {p['name']} ({st}) · רמת מפתח {p['level']:.2f}{tgt}{sl}{vol}{hist}")
     return {"patterns": pats, "score": float(np.tanh(score)), "notes": notes,
             "pivots": [{"t": idx[p["i"]], "p": float(p["p"]), "type": p["t"]} for p in P]}

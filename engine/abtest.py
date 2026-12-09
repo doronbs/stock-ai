@@ -20,7 +20,9 @@ from .walk import walk
 VARIANTS = {
     "V0": dict(base_mode="full", fund_scale=1.0, w_patterns=0.0),      # before 19/11
     "V3": dict(base_mode="neutral", fund_scale=0.0, w_patterns=0.0),   # adopted 19/11
-    # chart-pattern test (09/12): same base, patterns weight 0 / 0.25 / 0.6
+    # chart-pattern test (09/12): same base, patterns weight 0 / 0.25 / 0.6.
+    # Result (15 stocks × 80 days): Brier 1d B/A P0 .2564/.2538, P1 .2598/.2562, P2 .2666/.2614;
+    # 5d P0 .2561/.2502, P1 .2597/.2527, P2 .2665/.2580 → patterns add noise; weight 0 adopted.
     "P0": dict(base_mode="neutral", fund_scale=1.0, w_patterns=0.0),
     "P1": dict(base_mode="neutral", fund_scale=1.0, w_patterns=0.25),
     "P2": dict(base_mode="neutral", fund_scale=1.0, w_patterns=0.6),

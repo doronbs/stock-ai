@@ -37,7 +37,9 @@ class Settings:
                                     # (A/B 19/11/2026, 10 stocks × 60 days: neutral had the best
                                     #  Brier score in BOTH the selection and the confirmation period)
     fund_scale: float = 1.0         # multiplier on layers 4–6 weights (A/B tested)
-    w_patterns: float = 0.25        # weight of classic chart patterns (double top, H&S, wedges…)
+    w_patterns: float = 0.0         # weight of classic chart patterns in the probability.
+                                    # A/B 09/12/2026 (15 stocks × 80 days, 1d & 5d): weight 0.25/0.6
+                                    # made Brier worse in both periods → 0; patterns stay as info.
     as_of: pd.Timestamp | None = None   # run the report "as of" a past moment (NY time)
 
 
