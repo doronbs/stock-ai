@@ -53,7 +53,10 @@ def walk(ticker: str, n_days: int = 21, base: Settings | None = None, progress=N
                "action": r.action, "level": r.action_level, "auc": r.model["auc"],
                "next_close": e.get("exit"), "ret_pct": e.get("ret"),
                "verdict": e.get("verdict"), "direction_ok": e.get("direction_ok"),
-               "stop": r.levels["stop"], "target": r.levels["target"]}
+               "stop": r.levels["stop"], "target": r.levels["target"],
+               "pat_score": (r.chart_patterns or {}).get("score", 0.0),
+               "pat_conf": [q["name_en"] for q in (r.chart_patterns or {}).get("patterns", [])
+                            if q["status"] == "confirmed"]}
         for L in r.layers:
             row["L" + L["name"].split(".")[0]] = round(L["score"], 3)
         row["layer_notes"] = {L["name"]: L["notes"][:4] for L in r.layers}

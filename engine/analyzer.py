@@ -37,6 +37,7 @@ class Settings:
                                     # (A/B 19/11/2026, 10 stocks × 60 days: neutral had the best
                                     #  Brier score in BOTH the selection and the confirmation period)
     fund_scale: float = 1.0         # multiplier on layers 4–6 weights (A/B tested)
+    w_patterns: float = 0.25        # weight of classic chart patterns (double top, H&S, wedges…)
     as_of: pd.Timestamp | None = None   # run the report "as of" a past moment (NY time)
 
 
@@ -63,6 +64,7 @@ class Result:
     last_close: float = 0.0
     evaluation: dict | None = None
     layers: list = field(default_factory=list)      # 6-layer scorecard
+    chart_patterns: dict | None = None              # price-action patterns (engine/patterns.py)
 
 
 def _logit(p):
@@ -81,7 +83,7 @@ def horizon_days(s: "Settings") -> float:
     return s.horizon * (5 if s.interval == "1wk" else 1)
 
 
-def build_layers(market, x, tech, reasons, mtf, model, pm, fund) -> list[dict]:
+def build_layers(market, x, tech, reasons, mtf, model, pm, fund, cpat=None) -> list[dict]:
     """The 6-layer scorecard (each score in [-1, 1]) shown to the user."""
     L = []
     mk_notes = list((market or {}).get("notes", []))
@@ -90,8 +92,9 @@ def build_layers(market, x, tech, reasons, mtf, model, pm, fund) -> list[dict]:
         mk_notes.append(fund["sector"]["note"])
         mk_score = float(np.clip(0.7 * mk_score + 0.3 * fund["sector"]["score"], -1, 1))
     L.append({"name": "1. מצב השוק", "score": mk_score, "notes": mk_notes})
-    ch_notes = reasons[:6] + (mtf["notes"] if mtf else [])
-    ch_score = float(np.clip(0.7 * tech + 0.3 * (mtf["score"] if mtf else 0), -1, 1))
+    ch_notes = (cpat["notes"] if cpat else []) + reasons[:6] + (mtf["notes"] if mtf else [])
+    ch_score = float(np.clip(0.55 * tech + 0.25 * (mtf["score"] if mtf else 0)
+                             + 0.2 * (cpat["score"] if cpat else 0), -1, 1))
     L.append({"name": "2. הגרף", "score": ch_score, "notes": ch_notes})
     h_notes = [f"מודל למידה על ההיסטוריה של המניה: {model['p_up'] * 100:.1f}% "
                f"(AUC {model['auc']:.3f} על {model['n_oos']:,} תחזיות עיוורות)"]
@@ -250,6 +253,11 @@ def analyze(ticker: str, s: Settings, market: dict | None = None,
     tech, reasons = technical_votes(x)
     supports, resistances = I.support_resistance(x)
     patterns = I.candle_patterns(x)
+    try:
+        from .patterns import detect as detect_patterns
+        cpat = detect_patterns(x)          # x already ends at the analysis moment → no look-ahead
+    except Exception:
+        cpat = None
     info = D.get_info(ticker) if (with_info and not past) else {}
 
     news = None
@@ -313,6 +321,10 @@ def analyze(ticker: str, s: Settings, market: dict | None = None,
             pm_adj = s.w_pm * sig
             adj += pm_adj
             br["מסחר מוקדם – נפח/VWAP"] = pm_adj
+    if cpat and cpat["score"] and s.w_patterns:
+        cp_adj = s.w_patterns * cpat["score"] * (1 - stale)
+        adj += cp_adj
+        br["תבניות גרף (פרייס אקשן)"] = cp_adj
     pat_adj = 0.08 * sum(d for _, d in patterns) * (1 - stale)
     adj += pat_adj
     if pat_adj:
@@ -369,6 +381,17 @@ def analyze(ticker: str, s: Settings, market: dict | None = None,
     if pm and session in ("premarket", "afterhours", "closed"):
         price = pm["last_price"]          # live extended-hours price
     levels = trade_levels(x, 1 if p >= 0.5 else -1, supports, resistances, price)
+    # A confirmed pattern in the same direction gives classic levels: its measured-move target
+    # and its invalidation point as the stop.
+    want = 1 if p >= 0.5 else -1
+    conf_pats = [q for q in (cpat or {}).get("patterns", []) if q["status"] == "confirmed" and q["dir"] == want
+                 and q.get("target") and q.get("stop")]
+    if conf_pats:
+        q = max(conf_pats, key=lambda z: z["weight"])
+        tgt_ok = (q["target"] - price) * want > 0 and (price - q["stop"]) * want > 0
+        if tgt_ok:
+            levels.update(target=q["target"], stop=q["stop"], pattern=q["name"],
+                          rr=abs(q["target"] - price) / max(abs(price - q["stop"]), 1e-9))
     evaluation = None
     if past:
         future = raw_full[len(raw):]
@@ -388,8 +411,9 @@ def analyze(ticker: str, s: Settings, market: dict | None = None,
             evaluation.update(exit=exit_price, ret=ret, went_up=went_up, verdict=verdict,
                               direction_ok=((p >= 0.5) == went_up) if lean else None,
                               exit_time=str(future.index[s.horizon - 1]))
-    layers = build_layers(market, x, tech, reasons, mtf, model, pm, fund)
+    layers = build_layers(market, x, tech, reasons, mtf, model, pm, fund, cpat)
     return Result(ticker=ticker, price=price, last_close=last_close, session=session, layers=layers,
+                  chart_patterns=cpat,
                   evaluation=evaluation,
                   premarket=pm, p_up=p, action=action,
                   action_level=lvl, model=model, tech_score=tech, tech_reasons=reasons,
@@ -407,6 +431,15 @@ def day_change(x: pd.DataFrame) -> float:
         if len(prev):
             return float((c.iloc[-1] / prev.iloc[-1] - 1) * 100)
     return float((c.iloc[-1] / c.iloc[-2] - 1) * 100)
+
+
+def pattern_label(cp) -> str | None:
+    """Short scanner label: strongest pattern, confirmed first."""
+    if not cp or not cp.get("patterns"):
+        return None
+    q = max(cp["patterns"], key=lambda z: (z["status"] == "confirmed", z.get("weight", 0)))
+    icon = "🟢" if q["dir"] > 0 else "🔴" if q["dir"] < 0 else "⚪"
+    return f"{icon} {q['name']}" + (" ✓" if q["status"] == "confirmed" else " (נבנית)")
 
 
 def eval_columns(r) -> dict:
@@ -434,6 +467,7 @@ def scan_row(t: str, s: Settings, market: dict | None) -> dict:
             "סיכוי עלייה %": round(r.p_up * 100, 1), "המלצה": r.action,
             "AUC מודל": round(r.model["auc"], 3) if not np.isnan(r.model["auc"]) else None,
             "ציון טכני": round(r.tech_score, 2),
+            "תבנית גרף": pattern_label(r.chart_patterns),
             "סנטימנט": round(r.news["score"], 2) if r.news else None,
             "RSI": round(float(x["rsi"].iloc[-1]), 1),
             "נפח יחסי": round(float(x["vol_ratio"].iloc[-1]), 2),

@@ -223,6 +223,19 @@ def price_chart(r) -> go.Figure:
         fig.add_hline(y=s_, line=dict(color="#26a69a", width=1, dash="dash"), row=1, col=1)
     for r_ in lv["resistances"]:
         fig.add_hline(y=r_, line=dict(color="#ef5350", width=1, dash="dash"), row=1, col=1)
+    # classic price-action patterns: draw their trendlines / necklines and label them
+    for q in ((getattr(r, "chart_patterns", None) or {}).get("patterns") or []):
+        col_ = "#16a34a" if q["dir"] > 0 else "#dc2626" if q["dir"] < 0 else "#f59e0b"
+        for seg in q.get("lines_t", []):
+            (t1, p1), (t2, p2) = seg[0], seg[-1]
+            if t1 < x.index[0]:
+                continue
+            fig.add_trace(go.Scatter(x=[t1, t2], y=[p1, p2], mode="lines", showlegend=False,
+                                     line=dict(color=col_, width=2, dash="dash"), hoverinfo="skip"), 1, 1)
+        if q.get("lines_t") and q["lines_t"][0][0][0] >= x.index[0]:
+            t0, p0 = q["lines_t"][0][0]
+            fig.add_annotation(x=t0, y=p0, text=q["name"] + (" ✓" if q["status"] == "confirmed" else ""),
+                               showarrow=False, yshift=14, font=dict(color=col_, size=12), row=1, col=1)
     fig.add_hline(y=lv["stop"], line=dict(color="red", width=1.5), annotation_text="סטופ", row=1, col=1)
     fig.add_hline(y=lv["target"], line=dict(color="green", width=1.5), annotation_text="יעד", row=1, col=1)
     vc = np.where(x["Close"] >= x["Open"], "#26a69a", "#ef5350")
@@ -355,6 +368,8 @@ def render_analysis():
         b.metric("יעד רווח", f"{L['target']:.2f}", f"{(L['target'] / r.price - 1) * 100:+.2f}%")
         a.metric("סיכון:סיכוי", f"1:{L['rr']:.1f}")
         b.metric("ATR", f"{L['atr']:.2f}")
+        if L.get("pattern"):
+            st.caption(f"📐 הסטופ והיעד לפי תבנית **{L['pattern']}** (מדידת גובה התבנית)")
         st.caption("תמיכות: " + ", ".join(f"{v:.2f}" for v in L["supports"][:3]) + "  \n"
                    "התנגדויות: " + ", ".join(f"{v:.2f}" for v in L["resistances"][:3]))
 
